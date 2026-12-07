@@ -1,164 +1,154 @@
-//! SigmaOS-systemd-machined — CLI over the persistent machined store.
+//! SigmaOS-systemd-machined — machined/machinectl-style CLI.
 //!
 //! Commands:
-//!   machined add <id> <name> [kind] [detail]
-//!   machined list
-//!   event add <id> <subject> [detail] [timestamp]
-//!   event list
-//!   stats
+//!   list                 all known machines (containers + registered)
+//!   virt                  virtualization of this host
+//!   host                  host machine record
+//!   show <name>           machine details
+//!   register <name> [--container]  write registration file
+//!   os-release <path>     parse os-release at path
 //!
-//! Store location: `--store PATH`, `$SIGMAOS_SYSTEMD_MACHINED_STORE`, else
-//! `$XDG_STATE_HOME/sigmaos/systemd-machined.db`.
+//! Env: SIGMAOS_DETECT_VERT, SIGMAOS_MACHINED_DIR, SIGMAOS_MACHINES_DIR.
 
-use std::path::PathBuf;
+use std::path::Path;
 use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use systemd_machined::{Event, Machined, SystemdMachined};
+use systemd_machined::{
+    host_machine, list_machines, render_machine_record, rootfs_os_release, virtualization,
+    MachineRecord,
+};
 
 fn fail(msg: impl std::fmt::Display) -> ExitCode {
     eprintln!("sigmaos-systemd-machined: {msg}");
-    ExitCode::FAILURE
+    ExitCode::from(1)
 }
 
-fn usage() -> ! {
-    eprintln!(
-        "usage: sigmaos-systemd-machined [--store PATH] <command>\n\
-         \n\
-         commands:\n\
-         \x20 machined add <id> <name> [kind] [detail]\n\
-         \x20 machined list\n\
-         \x20 event add <id> <subject> [detail] [timestamp]\n\
-         \x20 event list\n\
-         \x20 stats"
-    );
-    std::process::exit(2);
+fn usage() -> ExitCode {
+    eprintln!("usage: sigmaos-systemd-machined <list|virt|host|show|register|os-release> ...");
+    ExitCode::from(2)
 }
 
-fn store_path(args: &[String]) -> Result<(PathBuf, Vec<String>), ExitCode> {
-    let mut path = std::env::var("SIGMAOS_SYSTEMD_MACHINED_STORE")
-        .map(PathBuf::from)
-        .ok()
-        .or_else(|| {
-            std::env::var("XDG_STATE_HOME")
-                .ok()
-                .map(|d| PathBuf::from(d).join("sigmaos/systemd-machined.db"))
-        })
-        .or_else(|| {
-            std::env::var("HOME")
-                .ok()
-                .map(|h| PathBuf::from(h).join(".local/state/sigmaos/systemd-machined.db"))
-        })
-        .unwrap_or_else(|| PathBuf::from("systemd-machined.db"));
-    let mut rest = Vec::new();
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        if a == "--store" {
-            match it.next() {
-                Some(p) => path = PathBuf::from(p),
-                None => return Err(fail("--store requires a path")),
-            }
-        } else {
-            rest.push(a.clone());
-        }
+fn print_machine(m: &MachineRecord) {
+    println!("name: {}", m.name);
+    println!("container: {}", m.container);
+    println!("os: {}", m.os_pretty.as_deref().unwrap_or("(unknown)"));
+    if let Some(id) = &m.os_id {
+        println!("os-id: {id}");
     }
-    Ok((path, rest))
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    if let Some(k) = &m.kernel {
+        println!("kernel: {k}");
+    }
+    if let Some(a) = &m.architecture {
+        println!("architecture: {a}");
+    }
+    if let Some(r) = &m.rootfs {
+        println!("rootfs: {}", r.display());
+    }
+    if let Some(r) = &m.registered_at {
+        println!("registered: {}", r.display());
+    }
+    println!("running: {}", m.running);
 }
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == "--help" || a == "-h") {
-        usage();
-    }
-    let (path, rest) = match store_path(&args) {
-        Ok(v) => v,
-        Err(code) => return code,
+    let Some(cmd) = args.first() else {
+        return usage();
     };
-    let mut store = match SystemdMachined::load_from(&path) {
-        Ok(s) => s,
-        Err(e) => return fail(format!("cannot load {}: {e}", path.display())),
-    };
-    let (cmd, rest) = match rest.split_first() {
-        Some((c, sub)) => (c.as_str(), sub),
-        None => usage(),
-    };
-
-    let mut dirty = false;
-    match cmd {
-        "machined" => match rest.first().map(String::as_str) {
-            Some("add") => {
-                let (id, name) = match (rest.get(1), rest.get(2)) {
-                    (Some(i), Some(n)) => (i.clone(), n.clone()),
-                    _ => usage(),
-                };
-                let kind = rest.get(3).cloned().unwrap_or_else(|| "default".into());
-                let detail = rest.get(4).cloned().unwrap_or_default();
-                match store.add_machined(Machined {
-                    id,
-                    name,
-                    kind,
-                    detail,
-                }) {
-                    Ok(()) => dirty = true,
-                    Err(e) => return fail(e),
-                }
+    match cmd.as_str() {
+        "list" => {
+            let machines = list_machines();
+            if machines.is_empty() {
+                println!("no machines registered");
             }
-            Some("list") => {
-                for it in store.machineds() {
-                    println!("{}\t{}\t{}\t{}", it.id, it.name, it.kind, it.detail);
-                }
+            for m in &machines {
+                println!(
+                    "{:<20} {:<10} {:<30} {}",
+                    m.name,
+                    if m.container { "container" } else { "vm" },
+                    m.os_pretty.as_deref().unwrap_or("-"),
+                    m.rootfs
+                        .as_ref()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_default()
+                );
             }
-            _ => usage(),
+            ExitCode::SUCCESS
+        }
+        "virt" => match virtualization() {
+            Some(v) => {
+                println!("{v}");
+                ExitCode::SUCCESS
+            }
+            None => fail("virtualization unknown"),
         },
-        "event" => match rest.first().map(String::as_str) {
-            Some("add") => {
-                let (id, subject) = match (rest.get(1), rest.get(2)) {
-                    (Some(i), Some(s)) => (i.clone(), s.clone()),
-                    _ => usage(),
-                };
-                let detail = rest.get(3).cloned().unwrap_or_default();
-                let timestamp = match rest.get(4) {
-                    Some(t) => match t.parse::<u64>() {
-                        Ok(v) => v,
-                        Err(_) => return fail(format!("invalid timestamp: {t}")),
-                    },
-                    None => now(),
-                };
-                match store.add_event(Event {
-                    id,
-                    subject,
-                    detail,
-                    timestamp,
-                }) {
-                    Ok(()) => dirty = true,
-                    Err(e) => return fail(e),
-                }
+        "host" => {
+            print_machine(&host_machine());
+            ExitCode::SUCCESS
+        }
+        "show" => {
+            let Some(name) = args.get(1) else {
+                return usage();
+            };
+            if name == "host" {
+                print_machine(&host_machine());
+                return ExitCode::SUCCESS;
             }
-            Some("list") => {
-                for e in store.events() {
-                    println!("{}\t{}\t{}\t{}", e.id, e.subject, e.timestamp, e.detail);
+            match list_machines().into_iter().find(|m| &m.name == name) {
+                Some(m) => {
+                    print_machine(&m);
+                    ExitCode::SUCCESS
                 }
+                None => fail(format!("machine not found: {name}")),
             }
-            _ => usage(),
-        },
-        "stats" => {
-            println!("machineds: {}", store.machined_count());
-            println!("events: {}", store.event_count());
+        }
+        "register" => {
+            let Some(name) = args.get(1) else {
+                return usage();
+            };
+            if name.contains('/') || name.contains("..") {
+                return fail("invalid machine name");
+            }
+            let container = args.iter().any(|a| a == "--container");
+            let m = MachineRecord {
+                name: name.clone(),
+                container,
+                ..Default::default()
+            };
+            let dir = std::env::var("SIGMAOS_MACHINED_DIR")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|_| std::path::PathBuf::from("/var/lib/machined"));
+            if let Err(e) = std::fs::create_dir_all(&dir) {
+                return fail(format!("cannot create {}: {e}", dir.display()));
+            }
+            let path = dir.join(format!("{name}.machine"));
+            match std::fs::write(&path, render_machine_record(&m)) {
+                Ok(()) => {
+                    println!("registered {} -> {}", name, path.display());
+                    ExitCode::SUCCESS
+                }
+                Err(e) => fail(format!("cannot write {}: {e}", path.display())),
+            }
+        }
+        "os-release" => {
+            let Some(p) = args.get(1).map(Path::new) else {
+                return usage();
+            };
+            let root = if p.is_dir() {
+                p.to_path_buf()
+            } else {
+                p.parent().map(Path::to_path_buf).unwrap_or_default()
+            };
+            match rootfs_os_release(&root) {
+                Some(m) => {
+                    for (k, v) in m {
+                        println!("{k}={v}");
+                    }
+                    ExitCode::SUCCESS
+                }
+                None => fail(format!("no os-release under {}", root.display())),
+            }
         }
         _ => usage(),
     }
-
-    if dirty {
-        if let Err(e) = store.save_to(&path) {
-            return fail(format!("cannot save {}: {e}", path.display()));
-        }
-    }
-    ExitCode::SUCCESS
 }
