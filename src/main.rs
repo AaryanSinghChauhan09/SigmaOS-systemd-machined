@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! SigmaOS-systemd-machined — machined/machinectl-style CLI.
 //!
 //! Commands:
