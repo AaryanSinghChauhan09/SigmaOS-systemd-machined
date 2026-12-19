@@ -1,10 +1,20 @@
-// Integration test for SigmaOS-systemd-machined
-// Verifies the crate builds and links as a dependency.
-#![allow(unused_imports)]
+// SPDX-License-Identifier: GPL-3.0-or-later
+#![forbid(unsafe_code)]
 
-use systemd_machined as _;
+use systemd_machined::parse_os_release;
 
 #[test]
-fn crate_links_and_runs() {
-    assert_eq!(2 + 2, 4);
+fn parse_os_release_strips_quotes_and_skips_comments() {
+    // Arrange
+    let text = "# SigmaOS\nID=sigmaos\nPRETTY_NAME=\"SigmaOS Trixie\"\n";
+
+    // Act
+    let map = parse_os_release(text);
+
+    // Assert
+    assert_eq!(map.get("ID").map(String::as_str), Some("sigmaos"));
+    assert_eq!(
+        map.get("PRETTY_NAME").map(String::as_str),
+        Some("SigmaOS Trixie")
+    );
 }
