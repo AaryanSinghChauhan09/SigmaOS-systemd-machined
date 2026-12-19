@@ -1,6 +1,6 @@
 ---
 name: sigmaos-systemd-machined-maintenance
-description: Maintain SigmaOS-systemd-machined (system): systemd machined
+description: "Maintain SigmaOS-systemd-machined (system): systemd machined"
 ---
 
 # SigmaOS-systemd-machined Maintenance & Parity Skill
