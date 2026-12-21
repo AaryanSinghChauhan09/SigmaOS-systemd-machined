@@ -7,7 +7,7 @@ description = "systemd machined"
 upstream = []
 
 [contract]
-provides = ["component"]
+provides = ["sigmaos-systemd-machined"]
 depends_on = []
 
 [maturity]
