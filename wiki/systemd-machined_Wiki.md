@@ -4,7 +4,7 @@ systemd machined
 
 ## Component contract
 
-- **Provides:** component
+- **Provides:** `sigmaos-systemd-machined`
 - **Maturity:** Implemented
 - **Language:** rust
 
