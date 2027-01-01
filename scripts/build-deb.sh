@@ -89,7 +89,7 @@ Section: utils
 Priority: optional
 Depends: libc6
 Description: systemd machined
- systemd machined
+ SigmaOS component: systemd machined
 CTL
 
 PKG_DESC="$(sed -n 's/^Description: //p' "${STAGE}/DEBIAN/control" | head -1)"
