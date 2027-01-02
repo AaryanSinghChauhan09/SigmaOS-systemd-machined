@@ -1,6 +1,7 @@
 ## SigmaOS-systemd-machined
 
 - [Home](Home.md)
+- [Development-Plan](Development-Plan.md) — SigmaOS-systemd-machined — Development Plan
 - [Regression-matrix](Regression-matrix.md) — SigmaOS-SigmaOS-systemd-machined — Regression Matrix
 - [SIGMAOS-SYSTEMD-MACHINED_Wiki](SIGMAOS-SYSTEMD-MACHINED_Wiki.md) — SigmaOS-SigmaOS-systemd-machined Component Wiki
 - [systemd-machined_Wiki](systemd-machined_Wiki.md) — SigmaOS-systemd-machined Component Wiki
